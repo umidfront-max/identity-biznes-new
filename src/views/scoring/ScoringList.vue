@@ -69,8 +69,8 @@ defineExpose({ reload: () => load(lastParams.value) })
       </template>
       <template #row-actions="{ row }">
         <div class="row-actions">
-          <IconButton variant="view" @click="openDetail(row)" />
-          <IconButton v-if="removeFn" variant="delete" @click="remove(row)" />
+          <IconButton variant="view" @click="openDetail(row as T)" />
+          <IconButton v-if="removeFn" variant="delete" @click="remove(row as T)" />
         </div>
       </template>
     </UniversalTable>

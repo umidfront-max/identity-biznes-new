@@ -4,7 +4,7 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import ScoringList from '../ScoringList.vue'
 import { mibApi } from '@/services/scoring'
 
-const listRef = ref<InstanceType<typeof ScoringList>>()
+const listRef = ref<any>()
 const visible = ref(false)
 const form = ref({ pinfl: '' })
 const formRef = ref<FormInstance>()

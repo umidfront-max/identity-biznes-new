@@ -4,7 +4,7 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import ScoringList from '../ScoringList.vue'
 import { creditHistoryApi } from '@/services/scoring'
 
-const listRef = ref<InstanceType<typeof ScoringList>>()
+const listRef = ref<any>()
 const visible = ref(false)
 const form = ref({ serial: '', number: '', birth_date: '' })
 const formRef = ref<FormInstance>()

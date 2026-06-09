@@ -55,11 +55,11 @@ function onSizeChange(s: number) {
   query()
 }
 
-function onSortChange({ prop, order }: { prop: string; order: string | null }) {
-  if (!order) {
+function onSortChange(data: { prop: string | null; order: string | null }) {
+  if (!data.order || !data.prop) {
     sort.value = null
   } else {
-    sort.value = (order === 'descending' ? '-' : '') + prop
+    sort.value = (data.order === 'descending' ? '-' : '') + data.prop
   }
   query()
 }
@@ -115,16 +115,16 @@ query()
         :sortable="col.sortable ? 'custom' : false"
         show-overflow-tooltip
       >
-        <template #default="{ row }">
-          <slot :name="`cell-${col.prop}`" :row="row" :value="row[col.prop]">
-            {{ col.formatter ? col.formatter(row) : row[col.prop] }}
+        <template #default="scope">
+          <slot :name="`cell-${col.prop}`" :row="(scope.row as T)" :value="scope.row[col.prop]">
+            {{ col.formatter ? col.formatter(scope.row as T) : scope.row[col.prop] }}
           </slot>
         </template>
       </el-table-column>
 
       <el-table-column v-if="showActions" label="Actions" :width="actionsWidth" align="center" fixed="right">
-        <template #default="{ row }">
-          <slot name="row-actions" :row="row" />
+        <template #default="scope">
+          <slot name="row-actions" :row="(scope.row as T)" />
         </template>
       </el-table-column>
 
