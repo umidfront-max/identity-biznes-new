@@ -12,7 +12,7 @@ const unread = computed(() => notifications.value.filter((n) => n.unread).length
 
 const router = useRouter()
 const route = useRoute()
-const { locale } = useI18n()
+const { locale, t } = useI18n()
 const auth = useAuthStore()
 const settings = useSettingsStore()
 const { user } = storeToRefs(auth)
@@ -38,7 +38,12 @@ function logout() {
   router.push('/login')
 }
 
-const pageTitle = computed(() => (route.meta.title as string) || '')
+const pageTitle = computed(() => {
+  const key = (route.meta.titleKey || route.meta.title) as string
+  if (!key) return ''
+  const translated = t(key)
+  return translated === key ? key : translated
+})
 </script>
 
 <template>

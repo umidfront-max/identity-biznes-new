@@ -1,72 +1,74 @@
 <script lang="ts" setup>
 import { computed, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
 import { useSettingsStore } from '@/stores/settings'
 
 const router = useRouter()
 const route = useRoute()
+const { t } = useI18n()
 const settings = useSettingsStore()
 const { collapsed } = storeToRefs(settings)
 
 interface NavItem {
   name?: string
-  title: string
+  titleKey: string
   icon: string
-  children?: { name: string; title: string }[]
+  children?: { name: string; titleKey: string }[]
 }
 
 const items: NavItem[] = [
-  { name: 'dashboard', title: 'Главная', icon: 'home' },
-  { name: 'customers', title: 'Клиенты', icon: 'users' },
+  { name: 'dashboard', titleKey: 'nav.dashboard', icon: 'home' },
+  { name: 'customers', titleKey: 'nav.customers', icon: 'users' },
   {
-    title: 'Рассрочки',
+    titleKey: 'nav.installments',
     icon: 'wallet',
     children: [
-      { name: 'installments', title: 'Список' },
-      { name: 'tariffs', title: 'Тарифы' },
-      { name: 'transaction-types', title: 'Типы оплаты' },
-      { name: 'calculator', title: 'Калькулятор' },
+      { name: 'installments', titleKey: 'nav.installments_list' },
+      { name: 'tariffs', titleKey: 'nav.tariffs' },
+      { name: 'transaction-types', titleKey: 'nav.transaction_types' },
+      { name: 'calculator', titleKey: 'nav.calculator' },
     ],
   },
   {
-    title: 'Управление',
+    titleKey: 'nav.management',
     icon: 'settings',
     children: [
-      { name: 'branches', title: 'Филиалы' },
-      { name: 'users', title: 'Пользователи' },
-      { name: 'roles', title: 'Роли' },
-      { name: 'logs', title: 'Журнал активности' },
+      { name: 'branches', titleKey: 'nav.branches' },
+      { name: 'users', titleKey: 'nav.users' },
+      { name: 'roles', titleKey: 'nav.roles' },
+      { name: 'logs', titleKey: 'nav.logs' },
     ],
   },
   {
-    title: 'Скоринг',
+    titleKey: 'nav.scoring',
     icon: 'chart',
     children: [
-      { name: 'credit-history', title: 'Кредитная история' },
-      { name: 'humo', title: 'Humo' },
-      { name: 'uzcard', title: 'Uzcard' },
-      { name: 'pension', title: 'Пенсия' },
-      { name: 'mib', title: 'МИБ' },
-      { name: 'tax', title: 'Налоги' },
-      { name: 'inps', title: 'ИНПС' },
+      { name: 'credit-history', titleKey: 'nav.credit_history' },
+      { name: 'humo', titleKey: 'nav.humo' },
+      { name: 'uzcard', titleKey: 'nav.uzcard' },
+      { name: 'pension', titleKey: 'nav.pension' },
+      { name: 'mib', titleKey: 'nav.mib' },
+      { name: 'tax', titleKey: 'nav.tax' },
+      { name: 'inps', titleKey: 'nav.inps' },
     ],
   },
-  { name: 'profile', title: 'Профиль', icon: 'user' },
+  { name: 'profile', titleKey: 'nav.profile', icon: 'user' },
 ]
 
 const activeName = computed(() => route.name as string)
-const expandedGroups = ref<Set<string>>(new Set(['Управление']))
+const expandedGroups = ref<Set<string>>(new Set(['nav.management']))
 
 function isGroupActive(item: NavItem): boolean {
   if (!item.children) return false
   return item.children.some((c) => c.name === activeName.value)
 }
 
-function toggleGroup(title: string) {
+function toggleGroup(key: string) {
   if (collapsed.value) return
-  if (expandedGroups.value.has(title)) expandedGroups.value.delete(title)
-  else expandedGroups.value.add(title)
+  if (expandedGroups.value.has(key)) expandedGroups.value.delete(key)
+  else expandedGroups.value.add(key)
 }
 
 function go(name: string) {
@@ -92,31 +94,31 @@ const icons: Record<string, string> = {
     </div>
 
     <nav class="sidebar-nav">
-      <template v-for="item in items" :key="item.title">
+      <template v-for="item in items" :key="item.titleKey">
         <button
           v-if="item.name"
           class="nav-item"
           :class="{ 'is-active': activeName === item.name }"
-          :title="item.title"
+          :title="t(item.titleKey)"
           @click="go(item.name)"
         >
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path :d="icons[item.icon]" />
           </svg>
-          <span v-if="!collapsed" class="nav-label">{{ item.title }}</span>
+          <span v-if="!collapsed" class="nav-label">{{ t(item.titleKey) }}</span>
         </button>
 
-        <div v-else class="nav-group" :class="{ open: expandedGroups.has(item.title) || isGroupActive(item) }">
+        <div v-else class="nav-group" :class="{ open: expandedGroups.has(item.titleKey) || isGroupActive(item) }">
           <button
             class="nav-item"
             :class="{ 'is-group-active': isGroupActive(item) }"
-            :title="item.title"
-            @click="toggleGroup(item.title)"
+            :title="t(item.titleKey)"
+            @click="toggleGroup(item.titleKey)"
           >
             <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path :d="icons[item.icon]" />
             </svg>
-            <span v-if="!collapsed" class="nav-label">{{ item.title }}</span>
+            <span v-if="!collapsed" class="nav-label">{{ t(item.titleKey) }}</span>
             <svg v-if="!collapsed" class="nav-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path :d="icons.chevron" />
             </svg>
@@ -130,7 +132,7 @@ const icons: Record<string, string> = {
                 :class="{ 'is-active': activeName === child.name }"
                 @click="go(child.name)"
               >
-                {{ child.title }}
+                {{ t(child.titleKey) }}
               </button>
             </div>
           </div>

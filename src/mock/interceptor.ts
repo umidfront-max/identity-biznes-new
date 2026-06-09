@@ -89,6 +89,42 @@ function normalizeUser(u: any): any {
   }
 }
 
+function tsToIso(ts: any): string {
+  if (!ts) return ''
+  if (typeof ts === 'string') return ts
+  // Unix timestamp (seconds) → ISO date string
+  const ms = ts < 1e12 ? ts * 1000 : ts
+  const d = new Date(ms)
+  if (isNaN(d.getTime())) return ''
+  return d.toISOString().slice(0, 16).replace('T', ' ')
+}
+
+function mapScoringStatus(s: any): string {
+  if (typeof s === 'string') return s
+  // Common convention from mock: 0/1=pending, 2=success, 3=failed
+  if (s === 2) return 'success'
+  if (s === 3 || s === -1) return 'failed'
+  return 'pending'
+}
+
+function normalizeScoring(it: any): any {
+  if (!it) return it
+  const req = it.request || {}
+  const firstName = req.first_name || req.firstname || ''
+  const lastName = req.last_name || req.lastname || ''
+  const customer_name = it.customer_name || (firstName || lastName ? `${lastName} ${firstName}`.trim() : '')
+    || (req.pinfl ? `ПИНФЛ: ${req.pinfl}` : '')
+    || (req.card_number ? `Карта ****${String(req.card_number).slice(-4)}` : '')
+    || (req.phone ? String(req.phone) : '—')
+  return {
+    ...it,
+    status: mapScoringStatus(it.status),
+    customer_name,
+    created_at: tsToIso(it.created_at),
+    updated_at: tsToIso(it.updated_at),
+  }
+}
+
 // Pagination + search helper
 function paginate<T extends Record<string, any>>(items: T[], query: any, searchFields: string[] = []): { data: T[]; total: number } {
   let filtered = [...items]
@@ -555,17 +591,18 @@ const routes: MockRoute[] = [
       const base = `\\/scoring\\/${name.replace(/-/g, '\\-')}`
       routes.push(
         { method: 'GET', pattern: new RegExp(`^${base}$`), handler: (_p, _d, query) => {
-          const r = paginate(data, query, [])
+          const normalized = data.map(normalizeScoring)
+          const r = paginate(normalized, query, ['customer_name'])
           return wrapList(r.data, r.total)
         } },
         { method: 'GET', pattern: new RegExp(`^${base}\\/(\\d+)$`), handler: (params) => {
           const item = data.find((x: any) => x.id === Number(params['1']))
-          return wrapSingle(item || data[0])
+          return wrapSingle(normalizeScoring(item || data[0]))
         } },
         { method: 'POST', pattern: new RegExp(`^${base}$`), handler: (_p, body) => {
           const item = { id: ++nextId, status: 'success', request: body, response: sampleResponse, created_at: now() }
           data.push(item as any)
-          return wrapSingle(item)
+          return wrapSingle(normalizeScoring(item))
         } },
         { method: 'DELETE', pattern: new RegExp(`^${base}$`), handler: () => wrapSingle(true) }
       )
