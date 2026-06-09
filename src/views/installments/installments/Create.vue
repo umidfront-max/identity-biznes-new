@@ -74,7 +74,7 @@ onMounted(loadDeps)
         </div>
 
         <div class="actions">
-          <el-button @click="router.back()">Отмена</el-button>
+          <el-button @click="router.back()">{{ $t('buttons.cancel') }}</el-button>
           <el-button type="primary" :loading="saving" @click="save">Создать</el-button>
         </div>
       </el-form>

@@ -4,6 +4,8 @@ import { useRouter } from 'vue-router'
 import { ElNotification, type FormInstance } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
+import { http } from '@/services/http'
+import { profileApi } from '@/services/profile'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -11,13 +13,14 @@ const auth = useAuthStore()
 
 const formRef = ref<FormInstance>()
 const loading = ref(false)
+const errorMessage = ref('')
 const form = ref({ username: '', password: '' })
 
 const rules = {
-  username: [{ required: true, message: 'Username required', trigger: 'blur' }],
+  username: [{ required: true, message: 'Имя пользователя обязательно', trigger: 'blur' }],
   password: [
-    { required: true, message: 'Password required', trigger: 'blur' },
-    { min: 4, message: 'At least 4 characters', trigger: 'blur' },
+    { required: true, message: 'Пароль обязателен', trigger: 'blur' },
+    { min: 4, message: 'Минимум 4 символа', trigger: 'blur' },
   ],
 }
 
@@ -29,23 +32,40 @@ function greeting(): string {
 }
 
 async function handleLogin() {
+  errorMessage.value = ''
   await formRef.value?.validate(async (valid) => {
     if (!valid) return
     loading.value = true
     try {
-      // Mock auth — accepts any credentials
-      await new Promise((r) => setTimeout(r, 400))
-      auth.setSession('mock-token-' + Date.now(), {
-        username: form.value.username,
-        first_name: 'Admin',
-        last_name: form.value.username,
+      // 1. Call real login endpoint (intercepted by mock or hits real backend)
+      const tokenResp: any = await http.post('/login', form.value).catch((e: any) => {
+        throw new Error(e?.response?.data?.message || 'Неверное имя пользователя или пароль')
       })
-      ElNotification({
-        title: t('login.welcome'),
-        message: greeting(),
-        type: 'success',
-      })
+      const token = tokenResp?.data?.token || tokenResp?.token
+      if (!token) throw new Error('Сервер не вернул токен')
+
+      // 2. Set token first so /profile/me call uses it
+      auth.setSession(token, { username: form.value.username, first_name: '', last_name: '' })
+
+      // 3. Fetch profile
+      const [err, profileResp] = await profileApi.me()
+      const user = profileResp?.data
+      if (err || !user) {
+        // Fallback to basic info from login form
+        auth.setSession(token, { username: form.value.username, first_name: 'Admin', last_name: form.value.username })
+      } else {
+        auth.setSession(token, {
+          username: user.username || form.value.username,
+          first_name: user.first_name || 'Admin',
+          last_name: user.last_name || form.value.username,
+        })
+      }
+
+      ElNotification({ title: t('login.welcome'), message: greeting(), type: 'success' })
       router.push('/')
+    } catch (e: any) {
+      errorMessage.value = e?.message || 'Не удалось войти'
+      auth.clear()
     } finally {
       loading.value = false
     }
@@ -79,6 +99,8 @@ async function handleLogin() {
             show-password
           />
         </el-form-item>
+        <div v-if="errorMessage" class="login-error">{{ errorMessage }}</div>
+
         <el-button class="login-submit" :loading="loading" native-type="submit" size="large" type="primary">
           {{ $t('login.login') }}
         </el-button>
@@ -170,6 +192,16 @@ async function handleLogin() {
   text-align: center;
   font-size: 12px;
   color: var(--color-text-soft);
+}
+
+.login-error {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  font-size: 13px;
+  color: #b91c1c;
+  background: #fee2e2;
+  border: 1px solid #fecaca;
+  border-radius: var(--radius);
 }
 
 :deep(.el-form-item) {

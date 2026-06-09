@@ -1,11 +1,14 @@
 <script lang="ts" setup>
-import { ref, computed } from 'vue'
+import { computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useSettingsStore } from '@/stores/settings'
 import { setLocale } from '@/i18n'
+import { notifications, markAllRead, dismiss } from '@/services/notifications'
+
+const unread = computed(() => notifications.value.filter((n) => n.unread).length)
 
 const router = useRouter()
 const route = useRoute()
@@ -71,11 +74,33 @@ const pageTitle = computed(() => (route.meta.title as string) || '')
         </svg>
       </button>
 
-      <button class="chip chip-icon" title="Notifications">
-        <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="0">
-          <path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6V11c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 1 0-3 0v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z" />
-        </svg>
-      </button>
+      <el-popover placement="bottom-end" :width="340" trigger="click" popper-class="notif-popper">
+        <template #reference>
+          <button class="chip chip-icon notif-trigger" title="Notifications">
+            <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="0">
+              <path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6V11c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 1 0-3 0v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z" />
+            </svg>
+            <span v-if="unread" class="notif-dot">{{ unread }}</span>
+          </button>
+        </template>
+
+        <div class="notif-head">
+          <strong>Уведомления</strong>
+          <button class="notif-mark" :disabled="!unread" @click="markAllRead">Прочитано всё</button>
+        </div>
+        <div class="notif-list">
+          <div v-for="n in notifications" :key="n.id" class="notif-item" :class="{ unread: n.unread }">
+            <div class="notif-dotcolor" :class="n.type || 'info'"></div>
+            <div class="notif-body">
+              <div class="notif-title">{{ n.title }}</div>
+              <div class="notif-text">{{ n.body }}</div>
+              <div class="notif-time">{{ n.created_at }}</div>
+            </div>
+            <button class="notif-close" @click="dismiss(n.id)" title="Удалить">×</button>
+          </div>
+          <div v-if="!notifications.length" class="notif-empty">Нет уведомлений</div>
+        </div>
+      </el-popover>
 
       <el-dropdown @command="logout">
         <div class="avatar-dropdown">
@@ -214,4 +239,48 @@ const pageTitle = computed(() => (route.meta.title as string) || '')
   color: var(--color-text-muted);
   margin-left: 4px;
 }
+
+.notif-trigger { position: relative; }
+.notif-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--color-danger);
+  border: 2px solid var(--color-surface);
+  border-radius: 8px;
+  line-height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+</style>
+
+<style lang="scss">
+.notif-popper { padding: 0 !important; }
+.notif-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--color-border); }
+.notif-head strong { font-size: 14px; color: var(--color-text); }
+.notif-mark { padding: 4px 8px; font-size: 12px; color: var(--color-primary); background: transparent; border: none; cursor: pointer; }
+.notif-mark:disabled { color: var(--color-text-soft); cursor: not-allowed; }
+.notif-mark:not(:disabled):hover { background: var(--color-primary-soft); border-radius: var(--radius-sm); }
+.notif-list { max-height: 360px; overflow-y: auto; }
+.notif-item { display: flex; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--color-border); position: relative; }
+.notif-item:last-child { border-bottom: none; }
+.notif-item.unread { background: var(--color-primary-soft); }
+.notif-dotcolor { flex-shrink: 0; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: #3b82f6; }
+.notif-dotcolor.success { background: #10b981; }
+.notif-dotcolor.warning { background: #f59e0b; }
+.notif-dotcolor.danger { background: #ef4444; }
+.notif-body { flex: 1; min-width: 0; }
+.notif-title { font-size: 13px; font-weight: 600; color: var(--color-text); margin-bottom: 2px; }
+.notif-text { font-size: 12px; color: var(--color-text-muted); line-height: 1.4; }
+.notif-time { font-size: 11px; color: var(--color-text-soft); margin-top: 4px; }
+.notif-close { position: absolute; top: 10px; right: 10px; width: 20px; height: 20px; padding: 0; font-size: 18px; line-height: 1; color: var(--color-text-soft); background: transparent; border: none; cursor: pointer; }
+.notif-close:hover { color: var(--color-danger); }
+.notif-empty { padding: 32px 16px; text-align: center; font-size: 13px; color: var(--color-text-muted); }
 </style>

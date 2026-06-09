@@ -48,7 +48,7 @@ onMounted(load)
       </div>
       <el-form-item label="Телефон" prop="phone"><el-input v-model.trim="form.phone" placeholder="+998..." /></el-form-item>
       <el-form-item label="Email" prop="email"><el-input v-model.trim="form.email" /></el-form-item>
-      <el-button type="primary" :loading="saving" @click="save">Сохранить</el-button>
+      <el-button type="primary" :loading="saving" @click="save">{{ $t('buttons.save') }}</el-button>
     </el-form>
   </div>
 </template>

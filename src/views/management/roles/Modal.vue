@@ -59,8 +59,8 @@ defineExpose({ open })
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="close">Отмена</el-button>
-      <el-button type="primary" :loading="saving" @click="save">Сохранить</el-button>
+      <el-button @click="close">{{ $t('buttons.cancel') }}</el-button>
+      <el-button type="primary" :loading="saving" @click="save">{{ $t('buttons.save') }}</el-button>
     </template>
   </el-dialog>
 </template>

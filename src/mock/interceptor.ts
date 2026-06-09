@@ -1,6 +1,6 @@
 /**
- * Mock Interceptor - Barcha API so'rovlarini ushlab, mock data qaytaradi
- * Backend kerak emas - barcha ma'lumotlar lokal mock data dan olinadi
+ * RESTful mock interceptor — matches the new services in src/services/*
+ * Uses existing mock data from data.ts.
  */
 
 import {
@@ -13,9 +13,6 @@ import {
   mockTransactionTypes,
   mockUsers,
   mockRoles,
-  mockRegions,
-  mockDistricts,
-  mockMahallas,
   mockCreditHistory,
   mockHumo,
   mockUzcard,
@@ -24,8 +21,6 @@ import {
   mockMib,
   mockTax,
   mockLogs,
-  mockPassportInfo,
-  generateCalculatorResponse,
 } from './data'
 
 interface MockRoute {
@@ -34,843 +29,565 @@ interface MockRoute {
   handler: (params: Record<string, string>, data?: any, query?: any) => any
 }
 
-// ID counter for new records
 let nextId = 1000
+const now = () => new Date().toISOString()
 
-function wrapList<T>(data: T[], sortables: string[] = []) {
-  return { data, sortables, meta: { total: data.length, per_page: data.length || 10 } }
+function wrapList<T>(data: T[], total?: number) {
+  return { data, meta: { total: total ?? data.length, per_page: data.length || 10 } }
 }
 
 function wrapSingle<T>(data: T, message = 'Success') {
   return { data, message, success: true }
 }
 
+// Pagination + search helper
+function paginate<T extends Record<string, any>>(items: T[], query: any, searchFields: string[] = []): { data: T[]; total: number } {
+  let filtered = [...items]
+  const search = (query?.search || '').toString().toLowerCase().trim()
+  if (search && searchFields.length) {
+    filtered = filtered.filter((item) =>
+      searchFields.some((f) => String(item[f] ?? '').toLowerCase().includes(search))
+    )
+  }
+  const sort = query?.sort
+  if (sort) {
+    const desc = sort.startsWith('-')
+    const field = desc ? sort.slice(1) : sort
+    filtered.sort((a, b) => {
+      const av = a[field]; const bv = b[field]
+      if (av < bv) return desc ? 1 : -1
+      if (av > bv) return desc ? -1 : 1
+      return 0
+    })
+  }
+  const total = filtered.length
+  const page = Number(query?.page) || 1
+  const perPage = Number(query?.per_page) || 10
+  const start = (page - 1) * perPage
+  return { data: filtered.slice(start, start + perPage), total }
+}
+
+// Sub-resource stores (in-memory)
+const customerAddresses: Record<number, any[]> = {}
+const customerCards: Record<number, any[]> = {}
+const customerPhones: Record<number, any[]> = {}
+const installmentTransactions: Record<number, any[]> = {}
+const installmentGuarantors: Record<number, any[]> = {}
+const installmentComments: Record<number, any[]> = {}
+const installmentDocuments: Record<number, any[]> = {}
+
+// Seed some sub-resource data
+;[1, 2, 3].forEach((cid) => {
+  customerAddresses[cid] = [
+    { id: nextId++, customer_id: cid, type: 'home', region_id: 1, district_id: 1, address: 'Toshkent sh., Amir Temur ko\'chasi, 1' },
+  ]
+  customerCards[cid] = [
+    { id: nextId++, customer_id: cid, type: 'humo', number: '9860000011112222', holder_name: 'CUSTOMER NAME', expiry: '12/28' },
+  ]
+  customerPhones[cid] = [
+    { id: nextId++, customer_id: cid, type: 'main', phone: '+998901234567', is_verified: true },
+  ]
+})
+
+function calcSchedule(amount: number, rate: number, term: number, initial: number = 0) {
+  const principal = amount - initial
+  const monthlyRate = rate / 100 / 12
+  const monthlyPayment = monthlyRate > 0
+    ? (principal * monthlyRate) / (1 - Math.pow(1 + monthlyRate, -term))
+    : principal / term
+  const schedule = []
+  let remaining = principal
+  for (let m = 1; m <= term; m++) {
+    const interest = remaining * monthlyRate
+    const principalPart = monthlyPayment - interest
+    remaining -= principalPart
+    schedule.push({
+      month: m,
+      payment: Math.round(monthlyPayment),
+      principal: Math.round(principalPart),
+      interest: Math.round(interest),
+      remaining: Math.max(0, Math.round(remaining)),
+    })
+  }
+  const total = Math.round(monthlyPayment * term)
+  return { monthly_payment: Math.round(monthlyPayment), total_amount: total, total_interest: total - principal, schedule }
+}
+
 const routes: MockRoute[] = [
-  // ==================== AUTH ====================
-  {
-    method: 'POST',
-    pattern: /^\/login$/,
-    handler: () => wrapSingle({ token: `mock-token-${Date.now()}` }),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/profile\/me$/,
-    handler: () => wrapSingle(mockProfile),
-  },
-  {
-    method: 'POST',
-    pattern: /^\/logout$/,
-    handler: () => wrapSingle('Logged out'),
-  },
-  {
-    method: 'POST',
-    pattern: /^\/profile\/change-password$/,
-    handler: () => wrapSingle(true, 'Password changed'),
-  },
+  // ========== AUTH ==========
+  { method: 'POST', pattern: /^\/login$/, handler: () => wrapSingle({ token: `mock-${Date.now()}` }) },
+  { method: 'POST', pattern: /^\/logout$/, handler: () => wrapSingle(true) },
 
-  // ==================== CUSTOMERS ====================
-  {
-    method: 'GET',
-    pattern: /^\/customer$/,
-    handler: () => wrapList(mockCustomers),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/customer\/(\d+)$/,
-    handler: (params) => {
-      const customer = mockCustomers.find((c) => c.id === Number(params['1']))
-      return wrapSingle(customer || mockCustomers[0])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/customer$/,
-    handler: (_params, data) => {
-      const newCustomer = {
-        id: ++nextId,
-        ...data,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        addresses: data?.addresses || [],
-        phones: data?.phones || [],
-      }
-      mockCustomers.push(newCustomer)
-      return wrapList([newCustomer])
-    },
-  },
-  {
-    method: 'PUT',
-    pattern: /^\/customer\/(\d+)$/,
-    handler: (params, data) => {
-      const idx = mockCustomers.findIndex((c) => c.id === Number(params['1']))
-      if (idx !== -1) Object.assign(mockCustomers[idx], data)
-      return wrapSingle(mockCustomers[idx] || data)
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/customer\/(\d+)\/address$/,
-    handler: (params, data) => {
-      const customer = mockCustomers.find((c) => c.id === Number(params['1']))
-      if (customer) {
-        const addr = { id: ++nextId, ...data }
-        customer.addresses.push(addr)
-      }
-      return wrapList(customer?.addresses || [])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/customer\/(\d+)\/phone$/,
-    handler: (params, data) => {
-      const customer = mockCustomers.find((c) => c.id === Number(params['1']))
-      if (customer) {
-        const phone = { id: ++nextId, ...data }
-        customer.phones.push(phone)
-      }
-      return wrapList(customer?.phones || [])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/customer\/(\d+)\/card$/,
-    handler: (_params, data) => {
-      return wrapSingle({
-        card: {
-          id: `card-${++nextId}`,
-          customer_id: data?.customer_id,
-          number: data?.number,
-          expiry: data?.expiry,
-          phone: data?.phone,
-          status: 2,
-          balance: '0',
-        },
-        attachData: { session: Date.now(), otpSentPhone: data?.phone || '+998900000000' },
-      })
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/customer\/(\d+)\/confirm-card$/,
-    handler: (_params, data) => {
-      return {
-        card: { id: data?.card_id || 'card-confirmed', status: 2, balance: '0' },
-        attachData: { session: data?.session, otpSentPhone: '' },
-      }
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/customer\/by-passport$/,
-    handler: () => {
-      return wrapSingle({
-        ...mockCustomers[0],
-        cards: mockInstallments[0].cards,
-      })
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/customer\/info-by-passport$/,
-    handler: () => wrapSingle(mockPassportInfo),
-  },
+  // ========== PROFILE ==========
+  { method: 'GET', pattern: /^\/profile\/me$/, handler: () => wrapSingle(mockProfile) },
+  { method: 'PUT', pattern: /^\/profile\/me$/, handler: (_p, data) => { Object.assign(mockProfile as any, data); return wrapSingle(mockProfile) } },
+  { method: 'POST', pattern: /^\/profile\/change-password$/, handler: () => wrapSingle(true, 'Password changed') },
+  { method: 'GET', pattern: /^\/profile\/logs$/, handler: (_p, _d, query) => {
+    const owned = (mockLogs as any[]).filter((l: any) => l.user?.id === 1)
+    const items = owned.map((l: any) => ({ ...l, action: l.event || 'action', ip: l.ip, device: l.device }))
+    const r = paginate(items, query, ['action', 'ip'])
+    return wrapList(r.data, r.total)
+  } },
 
-  // ==================== INSTALLMENTS ====================
-  {
-    method: 'GET',
-    pattern: /^\/?(installment\/installment)$/,
-    handler: () => wrapList(mockInstallments),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/?(installment\/installment)\/(\d+)$/,
-    handler: (params) => {
-      const inst = mockInstallments.find((i) => i.id === Number(params['2']))
-      return wrapSingle(inst || mockInstallments[0])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/?(installment\/installment)$/,
-    handler: (_params, data) => {
-      const newInst = {
-        id: ++nextId,
-        ...data,
-        customer: mockCustomers.find((c) => c.id === data?.customer_id) || mockCustomers[0],
-        branch: mockBranches.find((b) => b.id === Number(data?.branch_id)) || mockBranches[0],
-        tariff: mockTariffs.find((t) => t.id === Number(data?.tariff_id)) || mockTariffs[0],
-        graphs: [],
-        cards: [],
-        guarantors: [],
-        documents: [],
-        images: [],
-        comments: [],
-        type: 1,
-        created_at: Math.floor(Date.now() / 1000),
-        updated_at: Math.floor(Date.now() / 1000),
-        next_pay_date: null,
-      }
-      mockInstallments.push(newInst as any)
-      return wrapSingle(newInst)
-    },
-  },
-  {
-    method: 'PUT',
-    pattern: /^\/?(installment\/installment)\/(\d+)$/,
-    handler: (params, data) => {
-      const idx = mockInstallments.findIndex((i) => i.id === Number(params['2']))
-      if (idx !== -1) Object.assign(mockInstallments[idx], data)
-      return wrapSingle(true)
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/?(installment\/installment)\/(\d+)\/comment$/,
-    handler: (params, data) => {
-      const inst = mockInstallments.find((i) => i.id === Number(params['2']))
-      if (inst) {
-        inst.comments.push({
-          id: ++nextId,
-          installment_id: inst.id,
-          creator_id: 1,
-          creator_name: 'Admin Identity Biznes',
-          comment: data?.comment || '',
-        })
-      }
-      return wrapSingle(true)
-    },
-  },
-  {
-    method: 'PUT',
-    pattern: /^\/?(installment\/installment)\/comment\/(\d+)$/,
-    handler: (_params, data) => {
-      for (const inst of mockInstallments) {
-        const comment = inst.comments.find((c) => c.id === Number(_params['2']))
-        if (comment) {
-          comment.comment = data?.comment || comment.comment
-          break
-        }
-      }
-      return wrapSingle(true)
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/?(installment\/installment)\/(\d+)\/attach-guarantor$/,
-    handler: (params, data) => {
-      const inst = mockInstallments.find((i) => i.id === Number(params['2']))
-      const guarantor = mockCustomers.find((c) => c.id === data?.customer_id)
-      if (inst && guarantor) inst.guarantors.push(guarantor as any)
-      return wrapSingle(true)
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/?(installment\/installment)\/(\d+)\/document$/,
-    handler: () => {
-      return wrapSingle({
-        id: `doc-${++nextId}`,
-        type: 'document',
-        preview_url: '',
-        url: '',
-        name: 'document.pdf',
-        original_name: 'document.pdf',
-        mime: 'application/pdf',
-      })
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/?(installment\/installment)\/(\d+)\/image$/,
-    handler: () => {
-      return wrapSingle({
-        id: `img-${++nextId}`,
-        type: 'image',
-        preview_url: '',
-        url: '',
-        name: 'image.jpg',
-        original_name: 'image.jpg',
-        mime: 'image/jpeg',
-      })
-    },
-  },
+  // ========== BRANCHES (Management) ==========
+  { method: 'GET', pattern: /^\/management\/branches$/, handler: (_p, _d, query) => {
+    const r = paginate(mockBranches as any[], query, ['name', 'address', 'inn'])
+    return wrapList(r.data, r.total)
+  } },
+  { method: 'GET', pattern: /^\/management\/branches\/(\d+)$/, handler: (params) => {
+    const item = (mockBranches as any[]).find((b: any) => b.id === Number(params['1']))
+    return wrapSingle(item || mockBranches[0])
+  } },
+  { method: 'POST', pattern: /^\/management\/branches$/, handler: (_p, data) => {
+    const item = { id: ++nextId, ...data, created_at: now(), updated_at: now() }
+    ;(mockBranches as any[]).push(item)
+    return wrapSingle(item)
+  } },
+  { method: 'PUT', pattern: /^\/management\/branches\/(\d+)$/, handler: (params, data) => {
+    const idx = (mockBranches as any[]).findIndex((b: any) => b.id === Number(params['1']))
+    if (idx !== -1) Object.assign(mockBranches[idx], data, { updated_at: now() })
+    return wrapSingle(mockBranches[idx] || data)
+  } },
+  { method: 'DELETE', pattern: /^\/management\/branches$/, handler: (_p, data) => {
+    const ids = (data?.id || []) as number[]
+    ids.forEach((id) => {
+      const i = (mockBranches as any[]).findIndex((b: any) => b.id === id)
+      if (i !== -1) mockBranches.splice(i, 1)
+    })
+    return wrapSingle(true)
+  } },
 
-  // ==================== TRANSACTIONS ====================
-  {
-    method: 'GET',
-    pattern: /^\/?(installment\/transaction)$/,
-    handler: () => wrapList(mockTransactions),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/?(installment\/transaction)\/(\d+)$/,
-    handler: (params) => {
-      const tx = mockTransactions.find((t) => t.id === Number(params['2']))
-      return wrapSingle(tx || mockTransactions[0])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/?(installment\/transaction)$/,
-    handler: (_params, data) => {
-      const newTx = { id: ++nextId, ...data, created_at: Math.floor(Date.now() / 1000), updated_at: Math.floor(Date.now() / 1000) }
-      return wrapSingle(newTx)
-    },
-  },
-  {
-    method: 'PUT',
-    pattern: /^\/?(installment\/transaction)\/(\d+)$/,
-    handler: (_params, data) => wrapSingle(data),
-  },
+  // ========== USERS ==========
+  { method: 'GET', pattern: /^\/management\/users$/, handler: (_p, _d, query) => {
+    const r = paginate(mockUsers as any[], query, ['username', 'first_name', 'last_name', 'phone', 'email'])
+    return wrapList(r.data, r.total)
+  } },
+  { method: 'GET', pattern: /^\/management\/users\/(\d+)$/, handler: (params) => {
+    const item = (mockUsers as any[]).find((u: any) => u.id === Number(params['1']))
+    return wrapSingle(item || mockUsers[0])
+  } },
+  { method: 'POST', pattern: /^\/management\/users$/, handler: (_p, data) => {
+    const item = { id: ++nextId, ...data, created_at: now() }
+    ;(mockUsers as any[]).push(item)
+    return wrapSingle(item)
+  } },
+  { method: 'PUT', pattern: /^\/management\/users\/(\d+)$/, handler: (params, data) => {
+    const idx = (mockUsers as any[]).findIndex((u: any) => u.id === Number(params['1']))
+    if (idx !== -1) Object.assign(mockUsers[idx], data)
+    return wrapSingle(mockUsers[idx] || data)
+  } },
+  { method: 'DELETE', pattern: /^\/management\/users$/, handler: () => wrapSingle(true) },
 
-  // ==================== TARIFFS ====================
-  {
-    method: 'GET',
-    pattern: /^\/?(installment\/tariffs)$/,
-    handler: () => wrapList(mockTariffs),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/?(installment\/tariffs)\/(\d+)$/,
-    handler: (params) => {
-      const tariff = mockTariffs.find((t) => t.id === Number(params['2']))
-      return wrapSingle(tariff || mockTariffs[0])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/?(installment\/tariffs)$/,
-    handler: (_params, data) => {
-      const newTariff = { id: ++nextId, ...data }
-      mockTariffs.push(newTariff as any)
-      return wrapSingle(newTariff)
-    },
-  },
-  {
-    method: 'PUT',
-    pattern: /^\/?(installment\/tariffs)\/(\d+)$/,
-    handler: (params, data) => {
-      const idx = mockTariffs.findIndex((t) => t.id === Number(params['2']))
-      if (idx !== -1) Object.assign(mockTariffs[idx], data)
-      return wrapSingle(true)
-    },
-  },
+  // ========== ROLES ==========
+  { method: 'GET', pattern: /^\/management\/roles$/, handler: (_p, _d, query) => {
+    const r = paginate(mockRoles as any[], query, ['name', 'description'])
+    return wrapList(r.data, r.total)
+  } },
+  { method: 'GET', pattern: /^\/management\/roles\/(\d+)$/, handler: (params) => {
+    const item = (mockRoles as any[]).find((r: any) => r.id === Number(params['1']))
+    return wrapSingle(item || mockRoles[0])
+  } },
+  { method: 'POST', pattern: /^\/management\/roles$/, handler: (_p, data) => {
+    const item = { id: ++nextId, ...data, created_at: now() }
+    ;(mockRoles as any[]).push(item)
+    return wrapSingle(item)
+  } },
+  { method: 'PUT', pattern: /^\/management\/roles\/(\d+)$/, handler: (params, data) => {
+    const idx = (mockRoles as any[]).findIndex((r: any) => r.id === Number(params['1']))
+    if (idx !== -1) Object.assign(mockRoles[idx], data)
+    return wrapSingle(mockRoles[idx] || data)
+  } },
+  { method: 'DELETE', pattern: /^\/management\/roles$/, handler: () => wrapSingle(true) },
 
-  // ==================== TRANSACTION TYPES ====================
-  {
-    method: 'GET',
-    pattern: /^\/?(installment\/transaction-type)$/,
-    handler: () => wrapList(mockTransactionTypes),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/?(installment\/transaction-type)\/(\d+)$/,
-    handler: (params) => {
-      const tt = mockTransactionTypes.find((t) => t.id === Number(params['2']))
-      return wrapSingle(tt || mockTransactionTypes[0])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/?(installment\/transaction-type)$/,
-    handler: (_params, data) => {
-      const newTT = { id: ++nextId, ...data, created_at: Math.floor(Date.now() / 1000), updated_at: Math.floor(Date.now() / 1000) }
-      mockTransactionTypes.push(newTT as any)
-      return wrapSingle(newTT)
-    },
-  },
-  {
-    method: 'PUT',
-    pattern: /^\/?(installment\/transaction-type)\/(\d+)$/,
-    handler: (params, data) => {
-      const idx = mockTransactionTypes.findIndex((t) => t.id === Number(params['2']))
-      if (idx !== -1) Object.assign(mockTransactionTypes[idx], data)
-      return wrapSingle(true)
-    },
-  },
+  // ========== ACTIVITY LOGS ==========
+  { method: 'GET', pattern: /^\/management\/logs$/, handler: (_p, _d, query) => {
+    const items = (mockLogs as any[]).map((l: any) => ({
+      id: l.id,
+      username: l.user?.username || 'system',
+      action: l.event || 'action',
+      ip: l.ip,
+      device: l.device,
+      created_at: l.created_at,
+    }))
+    const r = paginate(items, query, ['username', 'action', 'ip'])
+    return wrapList(r.data, r.total)
+  } },
 
-  // ==================== CALCULATOR ====================
-  {
-    method: 'POST',
-    pattern: /^\/?(installment\/calculator\/calculate)$/,
-    handler: (_params, data) => {
-      return generateCalculatorResponse(Number(data?.amount || 10000000), Number(data?.period || 6), data?.tariff_id || 1)
-    },
-  },
+  // ========== CUSTOMERS ==========
+  { method: 'GET', pattern: /^\/customers$/, handler: (_p, _d, query) => {
+    const r = paginate(mockCustomers as any[], query, ['first_name', 'last_name', 'phone', 'passport_pinfl', 'passport_number'])
+    return wrapList(r.data, r.total)
+  } },
+  { method: 'GET', pattern: /^\/customers\/(\d+)$/, handler: (params) => {
+    const item = (mockCustomers as any[]).find((c: any) => c.id === Number(params['1']))
+    return wrapSingle(item || mockCustomers[0])
+  } },
+  { method: 'POST', pattern: /^\/customers$/, handler: (_p, data) => {
+    const item = { id: ++nextId, ...data, created_at: now() }
+    ;(mockCustomers as any[]).push(item)
+    return wrapSingle(item)
+  } },
+  { method: 'PUT', pattern: /^\/customers\/(\d+)$/, handler: (params, data) => {
+    const idx = (mockCustomers as any[]).findIndex((c: any) => c.id === Number(params['1']))
+    if (idx !== -1) Object.assign(mockCustomers[idx], data)
+    return wrapSingle(mockCustomers[idx] || data)
+  } },
+  { method: 'DELETE', pattern: /^\/customers$/, handler: () => wrapSingle(true) },
+  { method: 'GET', pattern: /^\/customers\/passport-info$/, handler: (_p, _d, query) => {
+    return wrapSingle({
+      first_name: 'Иван', last_name: 'Иванов', middle_name: 'Иванович',
+      passport_serial: query?.serial || 'AA', passport_number: query?.number || '1234567',
+      passport_pinfl: '12345678901234', birth_date: query?.birth_date || '1990-01-01',
+      gender: 1, address: 'Toshkent sh., kv. 12',
+    })
+  } },
 
-  // ==================== BRANCHES ====================
-  {
-    method: 'GET',
-    pattern: /^\/management\/branches$/,
-    handler: () => wrapList(mockBranches),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/management\/branches\/(\d+)$/,
-    handler: (params) => {
-      const branch = mockBranches.find((b) => b.id === Number(params['1']))
-      return wrapSingle(branch || mockBranches[0])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/management\/branches$/,
-    handler: (_params, data) => {
-      const newBranch = { id: ++nextId, ...data, created_at: Math.floor(Date.now() / 1000), updated_at: Math.floor(Date.now() / 1000) }
-      mockBranches.push(newBranch as any)
-      return wrapSingle(newBranch)
-    },
-  },
-  {
-    method: 'PUT',
-    pattern: /^\/management\/branches\/(\d+)$/,
-    handler: (params, data) => {
-      const idx = mockBranches.findIndex((b) => b.id === Number(params['1']))
-      if (idx !== -1) Object.assign(mockBranches[idx], data)
-      return wrapSingle(true)
-    },
-  },
+  // Customer sub-resources
+  { method: 'GET', pattern: /^\/customers\/(\d+)\/addresses$/, handler: (params, _d, query) => {
+    const cid = Number(params['1']); const items = customerAddresses[cid] || []
+    const r = paginate(items, query, ['address', 'type'])
+    return wrapList(r.data, r.total)
+  } },
+  { method: 'POST', pattern: /^\/customers\/(\d+)\/addresses$/, handler: (params, data) => {
+    const cid = Number(params['1']); const item = { id: ++nextId, customer_id: cid, ...data }
+    customerAddresses[cid] = customerAddresses[cid] || []; customerAddresses[cid].push(item)
+    return wrapSingle(item)
+  } },
+  { method: 'PUT', pattern: /^\/customers\/(\d+)\/addresses\/(\d+)$/, handler: (params, data) => {
+    const cid = Number(params['1']); const aid = Number(params['2'])
+    const idx = (customerAddresses[cid] || []).findIndex((a) => a.id === aid)
+    if (idx !== -1) Object.assign(customerAddresses[cid][idx], data)
+    return wrapSingle(customerAddresses[cid]?.[idx] || data)
+  } },
+  { method: 'DELETE', pattern: /^\/customers\/(\d+)\/addresses$/, handler: (params, data) => {
+    const cid = Number(params['1']); const ids = (data?.id || []) as number[]
+    if (customerAddresses[cid]) customerAddresses[cid] = customerAddresses[cid].filter((a) => !ids.includes(a.id))
+    return wrapSingle(true)
+  } },
 
-  // ==================== USERS ====================
-  {
-    method: 'GET',
-    pattern: /^\/?(users)$/,
-    handler: () => wrapList(mockUsers),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/?(users)\/(\d+)$/,
-    handler: (params) => {
-      const user = mockUsers.find((u) => u.id === Number(params['2']))
-      return wrapSingle(user || mockUsers[0])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/?(users)$/,
-    handler: (_params, data) => {
-      const newUser = {
-        id: ++nextId,
-        ...data,
-        role: { id: '1', name: 'Operator', created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
-        status: 1,
-      }
-      mockUsers.push(newUser as any)
-      return wrapSingle(newUser)
-    },
-  },
-  {
-    method: 'PUT',
-    pattern: /^\/?(users)\/(\d+)$/,
-    handler: (params, data) => {
-      const idx = mockUsers.findIndex((u) => u.id === Number(params['2']))
-      if (idx !== -1) Object.assign(mockUsers[idx], data)
-      return wrapSingle(true)
-    },
-  },
+  { method: 'GET', pattern: /^\/customers\/(\d+)\/cards$/, handler: (params, _d, query) => {
+    const cid = Number(params['1']); const items = customerCards[cid] || []
+    const r = paginate(items, query, ['number', 'holder_name'])
+    return wrapList(r.data, r.total)
+  } },
+  { method: 'POST', pattern: /^\/customers\/(\d+)\/cards$/, handler: (params, data) => {
+    const cid = Number(params['1']); const item = { id: ++nextId, customer_id: cid, ...data }
+    customerCards[cid] = customerCards[cid] || []; customerCards[cid].push(item)
+    return wrapSingle(item)
+  } },
+  { method: 'PUT', pattern: /^\/customers\/(\d+)\/cards\/(\d+)$/, handler: (params, data) => {
+    const cid = Number(params['1']); const aid = Number(params['2'])
+    const idx = (customerCards[cid] || []).findIndex((a) => a.id === aid)
+    if (idx !== -1) Object.assign(customerCards[cid][idx], data)
+    return wrapSingle(customerCards[cid]?.[idx] || data)
+  } },
+  { method: 'DELETE', pattern: /^\/customers\/(\d+)\/cards$/, handler: (params, data) => {
+    const cid = Number(params['1']); const ids = (data?.id || []) as number[]
+    if (customerCards[cid]) customerCards[cid] = customerCards[cid].filter((c) => !ids.includes(c.id))
+    return wrapSingle(true)
+  } },
 
-  // ==================== ROLES ====================
-  {
-    method: 'GET',
-    pattern: /^\/roles$/,
-    handler: () => wrapList(mockRoles),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/roles\/(\d+)$/,
-    handler: (params) => {
-      const role = mockRoles.find((r) => r.id === Number(params['1']))
-      return wrapSingle(role || mockRoles[0])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/roles$/,
-    handler: (_params, data) => {
-      const newRole = {
-        id: ++nextId,
-        ...data,
-        permission_groups: [],
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      }
-      mockRoles.push(newRole as any)
-      return wrapSingle(newRole)
-    },
-  },
-  {
-    method: 'PUT',
-    pattern: /^\/roles\/(\d+)$/,
-    handler: (params, data) => {
-      const idx = mockRoles.findIndex((r) => r.id === Number(params['1']))
-      if (idx !== -1) Object.assign(mockRoles[idx], data)
-      return wrapSingle(true)
-    },
-  },
-  {
-    method: 'DELETE',
-    pattern: /^\/roles$/,
-    handler: () => wrapSingle(true),
-  },
-  {
-    method: 'POST',
-    pattern: /^\/users\/(\d+)\/attach-role$/,
-    handler: () => wrapSingle(true),
-  },
-  {
-    method: 'POST',
-    pattern: /^\/roles\/(\d+)\/attach-permissions$/,
-    handler: () => wrapSingle(true),
-  },
+  { method: 'GET', pattern: /^\/customers\/(\d+)\/phones$/, handler: (params, _d, query) => {
+    const cid = Number(params['1']); const items = customerPhones[cid] || []
+    const r = paginate(items, query, ['phone', 'type'])
+    return wrapList(r.data, r.total)
+  } },
+  { method: 'POST', pattern: /^\/customers\/(\d+)\/phones$/, handler: (params, data) => {
+    const cid = Number(params['1']); const item = { id: ++nextId, customer_id: cid, ...data }
+    customerPhones[cid] = customerPhones[cid] || []; customerPhones[cid].push(item)
+    return wrapSingle(item)
+  } },
+  { method: 'PUT', pattern: /^\/customers\/(\d+)\/phones\/(\d+)$/, handler: (params, data) => {
+    const cid = Number(params['1']); const aid = Number(params['2'])
+    const idx = (customerPhones[cid] || []).findIndex((a) => a.id === aid)
+    if (idx !== -1) Object.assign(customerPhones[cid][idx], data)
+    return wrapSingle(customerPhones[cid]?.[idx] || data)
+  } },
+  { method: 'DELETE', pattern: /^\/customers\/(\d+)\/phones$/, handler: (params, data) => {
+    const cid = Number(params['1']); const ids = (data?.id || []) as number[]
+    if (customerPhones[cid]) customerPhones[cid] = customerPhones[cid].filter((p) => !ids.includes(p.id))
+    return wrapSingle(true)
+  } },
 
-  // ==================== INFO ====================
-  {
-    method: 'GET',
-    pattern: /^\/info\/regions$/,
-    handler: () => wrapSingle(mockRegions),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/info\/districts$/,
-    handler: (_params, _data, query) => {
-      const regionId = Number(query?.region_id || 1)
-      return wrapSingle(mockDistricts[regionId] || mockDistricts[1] || [])
-    },
-  },
-  {
-    method: 'GET',
-    pattern: /^\/info\/mahallas$/,
-    handler: (_params, _data, query) => {
-      const districtId = Number(query?.district_id || 1)
-      return wrapSingle(mockMahallas[districtId] || mockMahallas[1] || [])
-    },
-  },
+  // ========== TARIFFS ==========
+  { method: 'GET', pattern: /^\/installments\/tariffs$/, handler: (_p, _d, query) => {
+    const r = paginate(mockTariffs as any[], query, ['name', 'description'])
+    return wrapList(r.data, r.total)
+  } },
+  { method: 'GET', pattern: /^\/installments\/tariffs\/(\d+)$/, handler: (params) => {
+    const item = (mockTariffs as any[]).find((t: any) => t.id === Number(params['1']))
+    return wrapSingle(item || mockTariffs[0])
+  } },
+  { method: 'POST', pattern: /^\/installments\/tariffs$/, handler: (_p, data) => {
+    const item = { id: ++nextId, ...data, created_at: now() }
+    ;(mockTariffs as any[]).push(item)
+    return wrapSingle(item)
+  } },
+  { method: 'PUT', pattern: /^\/installments\/tariffs\/(\d+)$/, handler: (params, data) => {
+    const idx = (mockTariffs as any[]).findIndex((t: any) => t.id === Number(params['1']))
+    if (idx !== -1) Object.assign(mockTariffs[idx], data)
+    return wrapSingle(mockTariffs[idx] || data)
+  } },
+  { method: 'DELETE', pattern: /^\/installments\/tariffs$/, handler: () => wrapSingle(true) },
 
-  // ==================== SCORING - Credit History ====================
-  {
-    method: 'GET',
-    pattern: /^\/scoring\/credit-history$/,
-    handler: () => wrapList(mockCreditHistory),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/scoring\/credit-history\/(\d+)$/,
-    handler: (params) => {
-      const item = mockCreditHistory.find((c) => c.id === Number(params['1']))
-      return wrapSingle(item || mockCreditHistory[0])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/scoring\/credit-history\/create$/,
-    handler: (_params, data) => {
-      const newItem = {
-        id: ++nextId,
-        status: 2,
-        request: data,
-        response: mockCreditHistory[0].response,
-        created_at: Math.floor(Date.now() / 1000),
-        updated_at: Math.floor(Date.now() / 1000),
-      }
-      mockCreditHistory.push(newItem as any)
-      return wrapSingle(newItem)
-    },
-  },
+  // ========== TRANSACTION TYPES ==========
+  { method: 'GET', pattern: /^\/installments\/transaction-types$/, handler: (_p, _d, query) => {
+    const r = paginate(mockTransactionTypes as any[], query, ['name', 'code'])
+    return wrapList(r.data, r.total)
+  } },
+  { method: 'GET', pattern: /^\/installments\/transaction-types\/(\d+)$/, handler: (params) => {
+    const item = (mockTransactionTypes as any[]).find((t: any) => t.id === Number(params['1']))
+    return wrapSingle(item || mockTransactionTypes[0])
+  } },
+  { method: 'POST', pattern: /^\/installments\/transaction-types$/, handler: (_p, data) => {
+    const item = { id: ++nextId, ...data }
+    ;(mockTransactionTypes as any[]).push(item)
+    return wrapSingle(item)
+  } },
+  { method: 'PUT', pattern: /^\/installments\/transaction-types\/(\d+)$/, handler: (params, data) => {
+    const idx = (mockTransactionTypes as any[]).findIndex((t: any) => t.id === Number(params['1']))
+    if (idx !== -1) Object.assign(mockTransactionTypes[idx], data)
+    return wrapSingle(mockTransactionTypes[idx] || data)
+  } },
+  { method: 'DELETE', pattern: /^\/installments\/transaction-types$/, handler: () => wrapSingle(true) },
 
-  // ==================== SCORING - Humo ====================
-  {
-    method: 'GET',
-    pattern: /^\/scoring\/humo$/,
-    handler: () => wrapList(mockHumo),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/scoring\/humo\/(\d+)$/,
-    handler: (params) => {
-      const item = mockHumo.find((h) => h.id === Number(params['1']))
-      return wrapSingle(item || mockHumo[0])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/scoring\/humo\/create$/,
-    handler: (_params, data) => {
-      const newItem = {
-        id: ++nextId,
-        status: 2,
-        request: data,
-        response: mockHumo[0].response,
-        created_at: Math.floor(Date.now() / 1000),
-        updated_at: Math.floor(Date.now() / 1000),
-      }
-      mockHumo.push(newItem as any)
-      return wrapSingle(newItem)
-    },
-  },
+  // ========== CALCULATOR ==========
+  { method: 'POST', pattern: /^\/installments\/calculate$/, handler: (_p, data) => {
+    const tariff = (mockTariffs as any[]).find((t: any) => t.id === data?.tariff_id) || mockTariffs[0]
+    const result = calcSchedule(data?.amount || 0, (tariff as any)?.interest_rate || 24, data?.term || 6, data?.initial_payment || 0)
+    return wrapSingle(result)
+  } },
 
-  // ==================== SCORING - Uzcard ====================
-  {
-    method: 'GET',
-    pattern: /^\/scoring\/uzcard$/,
-    handler: () => wrapList(mockUzcard),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/scoring\/uzcard\/(\d+)$/,
-    handler: (params) => {
-      const item = mockUzcard.find((u) => u.id === Number(params['1']))
-      return wrapSingle(item || mockUzcard[0])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/scoring\/uzcard\/create$/,
-    handler: (_params, data) => {
-      const newItem = {
-        id: ++nextId,
-        status: 2,
-        request: data,
-        response: mockUzcard[0].response,
-        created_at: Math.floor(Date.now() / 1000),
-        updated_at: Math.floor(Date.now() / 1000),
-      }
-      mockUzcard.push(newItem as any)
-      return wrapSingle(newItem)
-    },
-  },
+  // ========== INSTALLMENTS ==========
+  { method: 'GET', pattern: /^\/installments$/, handler: (_p, _d, query) => {
+    const items = (mockInstallments as any[]).map((it: any) => ({
+      ...it,
+      customer_name: it.customer ? `${it.customer.last_name} ${it.customer.first_name}` : '',
+      tariff_name: it.tariff?.name || '',
+    }))
+    const r = paginate(items, query, ['customer_name', 'tariff_name'])
+    return wrapList(r.data, r.total)
+  } },
+  { method: 'GET', pattern: /^\/installments\/(\d+)$/, handler: (params) => {
+    const item = (mockInstallments as any[]).find((it: any) => it.id === Number(params['1']))
+    if (!item) return wrapSingle(mockInstallments[0])
+    return wrapSingle({
+      ...item,
+      customer_name: item.customer ? `${item.customer.last_name} ${item.customer.first_name}` : '',
+      tariff_name: item.tariff?.name || '',
+    })
+  } },
+  { method: 'POST', pattern: /^\/installments$/, handler: (_p, data) => {
+    const tariff = (mockTariffs as any[]).find((t: any) => t.id === data?.tariff_id) || mockTariffs[0]
+    const calc = calcSchedule(data?.amount || 0, (tariff as any)?.interest_rate || 24, data?.term || 6, data?.initial_payment || 0)
+    const item = { id: ++nextId, ...data, status: 'pending', monthly_payment: calc.monthly_payment, total_amount: calc.total_amount, created_at: now() }
+    ;(mockInstallments as any[]).push(item)
+    return wrapSingle(item)
+  } },
+  { method: 'PUT', pattern: /^\/installments\/(\d+)$/, handler: (params, data) => {
+    const idx = (mockInstallments as any[]).findIndex((it: any) => it.id === Number(params['1']))
+    if (idx !== -1) Object.assign(mockInstallments[idx], data)
+    return wrapSingle(mockInstallments[idx] || data)
+  } },
+  { method: 'DELETE', pattern: /^\/installments$/, handler: () => wrapSingle(true) },
 
-  // ==================== SCORING - INPS History ====================
-  {
-    method: 'GET',
-    pattern: /^\/scoring\/inps-history$/,
-    handler: () => wrapList(mockInpsHistory),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/scoring\/inps-history\/(\d+)$/,
-    handler: (params) => {
-      const item = mockInpsHistory.find((i) => i.id === Number(params['1']))
-      return wrapSingle(item || mockInpsHistory[0])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/scoring\/inps-history\/create$/,
-    handler: (_params, data) => {
-      const newItem = {
-        id: ++nextId,
-        status: 2,
-        request: data,
-        response: mockInpsHistory[0].response,
-        created_at: Math.floor(Date.now() / 1000),
-        updated_at: Math.floor(Date.now() / 1000),
-      }
-      mockInpsHistory.push(newItem as any)
-      return wrapSingle(newItem)
-    },
-  },
+  // Installment state transitions
+  { method: 'POST', pattern: /^\/installments\/(\d+)\/start$/, handler: (params) => {
+    const i = (mockInstallments as any[]).find((it: any) => it.id === Number(params['1']))
+    if (i) { i.status = 'active'; i.started_at = now() }
+    return wrapSingle(true)
+  } },
+  { method: 'POST', pattern: /^\/installments\/(\d+)\/cancel$/, handler: (params) => {
+    const i = (mockInstallments as any[]).find((it: any) => it.id === Number(params['1']))
+    if (i) i.status = 'cancelled'
+    return wrapSingle(true)
+  } },
+  { method: 'POST', pattern: /^\/installments\/(\d+)\/freeze$/, handler: (params) => {
+    const i = (mockInstallments as any[]).find((it: any) => it.id === Number(params['1']))
+    if (i) i.status = 'frozen'
+    return wrapSingle(true)
+  } },
+  { method: 'POST', pattern: /^\/installments\/(\d+)\/finish$/, handler: (params) => {
+    const i = (mockInstallments as any[]).find((it: any) => it.id === Number(params['1']))
+    if (i) { i.status = 'finished'; i.finished_at = now() }
+    return wrapSingle(true)
+  } },
 
-  // ==================== SCORING - Pension Info ====================
-  {
-    method: 'GET',
-    pattern: /^\/scoring\/pension-info$/,
-    handler: () => wrapList(mockPensionInfo),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/scoring\/pension-info\/(\d+)$/,
-    handler: (params) => {
-      const item = mockPensionInfo.find((p) => p.id === Number(params['1']))
-      return wrapSingle(item || mockPensionInfo[0])
-    },
-  },
-  {
-    method: 'POST',
-    pattern: /^\/scoring\/pension-info\/create$/,
-    handler: (_params, data) => {
-      const newItem = {
-        id: ++nextId,
-        status: 2,
-        request: data,
-        response: mockPensionInfo[0].response,
-        created_at: Math.floor(Date.now() / 1000),
-        updated_at: Math.floor(Date.now() / 1000),
-      }
-      mockPensionInfo.push(newItem as any)
-      return wrapSingle(newItem)
-    },
-  },
+  // Installment sub-resources: transactions
+  { method: 'GET', pattern: /^\/installments\/(\d+)\/transactions$/, handler: (params, _d, query) => {
+    const iid = Number(params['1'])
+    if (!installmentTransactions[iid]) {
+      installmentTransactions[iid] = (mockTransactions as any[]).slice(0, 3).map((t: any, i: number) => ({
+        ...t, id: nextId + i, installment_id: iid, type_name: (mockTransactionTypes[0] as any)?.name || 'Cash',
+      }))
+    }
+    const r = paginate(installmentTransactions[iid], query, ['comment', 'type_name'])
+    return wrapList(r.data, r.total)
+  } },
+  { method: 'POST', pattern: /^\/installments\/(\d+)\/transactions$/, handler: (params, data) => {
+    const iid = Number(params['1'])
+    const type = (mockTransactionTypes as any[]).find((t: any) => t.id === data?.type_id)
+    const item = { id: ++nextId, installment_id: iid, ...data, type_name: type?.name || '', created_at: now() }
+    installmentTransactions[iid] = installmentTransactions[iid] || []
+    installmentTransactions[iid].push(item)
+    return wrapSingle(item)
+  } },
+  { method: 'DELETE', pattern: /^\/installments\/(\d+)\/transactions$/, handler: (params, data) => {
+    const iid = Number(params['1']); const ids = (data?.id || []) as number[]
+    if (installmentTransactions[iid]) installmentTransactions[iid] = installmentTransactions[iid].filter((t) => !ids.includes(t.id))
+    return wrapSingle(true)
+  } },
 
-  // ==================== SCORING - MIB ====================
-  {
-    method: 'GET',
-    pattern: /^\/scoring\/mib$/,
-    handler: () => wrapList(mockMib),
-  },
-  {
-    method: 'POST',
-    pattern: /^\/scoring\/mib\/create$/,
-    handler: (_params, data) => {
-      const newItem = {
-        id: ++nextId,
-        status: 2,
-        request: data,
-        response: { debtBal: 0 },
-        created_at: Math.floor(Date.now() / 1000),
-        updated_at: Math.floor(Date.now() / 1000),
-      }
-      mockMib.push(newItem as any)
-      return wrapSingle(newItem)
-    },
-  },
+  // Guarantors
+  { method: 'GET', pattern: /^\/installments\/(\d+)\/guarantors$/, handler: (params, _d, query) => {
+    const iid = Number(params['1']); const items = installmentGuarantors[iid] || []
+    const r = paginate(items, query, ['full_name', 'phone'])
+    return wrapList(r.data, r.total)
+  } },
+  { method: 'POST', pattern: /^\/installments\/(\d+)\/guarantors$/, handler: (params, data) => {
+    const iid = Number(params['1']); const item = { id: ++nextId, installment_id: iid, ...data }
+    installmentGuarantors[iid] = installmentGuarantors[iid] || []; installmentGuarantors[iid].push(item)
+    return wrapSingle(item)
+  } },
+  { method: 'PUT', pattern: /^\/installments\/(\d+)\/guarantors\/(\d+)$/, handler: (params, data) => {
+    const iid = Number(params['1']); const gid = Number(params['2'])
+    const idx = (installmentGuarantors[iid] || []).findIndex((g) => g.id === gid)
+    if (idx !== -1) Object.assign(installmentGuarantors[iid][idx], data)
+    return wrapSingle(installmentGuarantors[iid]?.[idx] || data)
+  } },
+  { method: 'DELETE', pattern: /^\/installments\/(\d+)\/guarantors$/, handler: (params, data) => {
+    const iid = Number(params['1']); const ids = (data?.id || []) as number[]
+    if (installmentGuarantors[iid]) installmentGuarantors[iid] = installmentGuarantors[iid].filter((g) => !ids.includes(g.id))
+    return wrapSingle(true)
+  } },
 
-  // ==================== SCORING - Tax ====================
-  {
-    method: 'GET',
-    pattern: /^\/scoring\/tax$/,
-    handler: () => wrapList(mockTax),
-  },
-  {
-    method: 'POST',
-    pattern: /^\/scoring\/tax\/create$/,
-    handler: (_params, data) => {
-      const newItem = {
-        id: ++nextId,
-        status: 2,
-        request: data,
-        response: { debtBal: 0 },
-        created_at: Math.floor(Date.now() / 1000),
-        updated_at: Math.floor(Date.now() / 1000),
-      }
-      mockTax.push(newItem as any)
-      return wrapSingle(newItem)
-    },
-  },
+  // Comments
+  { method: 'GET', pattern: /^\/installments\/(\d+)\/comments$/, handler: (params, _d, query) => {
+    const iid = Number(params['1']); const items = installmentComments[iid] || []
+    const r = paginate(items, query, ['text', 'author'])
+    return wrapList(r.data, r.total)
+  } },
+  { method: 'POST', pattern: /^\/installments\/(\d+)\/comments$/, handler: (params, data) => {
+    const iid = Number(params['1']); const item = { id: ++nextId, installment_id: iid, ...data, author: 'admin', created_at: now() }
+    installmentComments[iid] = installmentComments[iid] || []; installmentComments[iid].push(item)
+    return wrapSingle(item)
+  } },
+  { method: 'PUT', pattern: /^\/installments\/(\d+)\/comments\/(\d+)$/, handler: (params, data) => {
+    const iid = Number(params['1']); const cid = Number(params['2'])
+    const idx = (installmentComments[iid] || []).findIndex((c) => c.id === cid)
+    if (idx !== -1) Object.assign(installmentComments[iid][idx], data)
+    return wrapSingle(installmentComments[iid]?.[idx] || data)
+  } },
+  { method: 'DELETE', pattern: /^\/installments\/(\d+)\/comments$/, handler: (params, data) => {
+    const iid = Number(params['1']); const ids = (data?.id || []) as number[]
+    if (installmentComments[iid]) installmentComments[iid] = installmentComments[iid].filter((c) => !ids.includes(c.id))
+    return wrapSingle(true)
+  } },
 
-  // ==================== LOGS ====================
-  {
-    method: 'GET',
-    pattern: /^\/log$/,
-    handler: () => wrapList(mockLogs),
-  },
-  {
-    method: 'GET',
-    pattern: /^\/log\/own$/,
-    handler: () => wrapList(mockLogs.filter((l) => l.user.id === 1)),
-  },
+  // Documents
+  { method: 'GET', pattern: /^\/installments\/(\d+)\/documents$/, handler: (params, _d, query) => {
+    const iid = Number(params['1']); const items = installmentDocuments[iid] || []
+    const r = paginate(items, query, ['name'])
+    return wrapList(r.data, r.total)
+  } },
+  { method: 'DELETE', pattern: /^\/installments\/(\d+)\/documents$/, handler: (params, data) => {
+    const iid = Number(params['1']); const ids = (data?.id || []) as number[]
+    if (installmentDocuments[iid]) installmentDocuments[iid] = installmentDocuments[iid].filter((d) => !ids.includes(d.id))
+    return wrapSingle(true)
+  } },
 
-  // ==================== DELETE (generic) ====================
-  {
-    method: 'DELETE',
-    pattern: /./,
-    handler: () => wrapSingle(true, 'Deleted'),
-  },
+  // ========== SCORING ==========
+  // Generic helper for scoring create
+  ...(() => {
+    const scoringEndpoints: Array<{ name: string; data: any[]; sampleResponse: any }> = [
+      { name: 'credit-history', data: mockCreditHistory as any[], sampleResponse: (mockCreditHistory as any[])[0]?.response },
+      { name: 'humo', data: mockHumo as any[], sampleResponse: (mockHumo as any[])[0]?.response },
+      { name: 'uzcard', data: mockUzcard as any[], sampleResponse: (mockUzcard as any[])[0]?.response },
+      { name: 'inps-history', data: mockInpsHistory as any[], sampleResponse: (mockInpsHistory as any[])[0]?.response },
+      { name: 'pension-info', data: mockPensionInfo as any[], sampleResponse: (mockPensionInfo as any[])[0]?.response },
+      { name: 'mib', data: mockMib as any[], sampleResponse: (mockMib as any[])[0]?.response || { records: [] } },
+      { name: 'tax', data: mockTax as any[], sampleResponse: (mockTax as any[])[0]?.response || { total_income: 0 } },
+    ]
+    const routes: MockRoute[] = []
+    scoringEndpoints.forEach(({ name, data, sampleResponse }) => {
+      const base = `\\/scoring\\/${name.replace(/-/g, '\\-')}`
+      routes.push(
+        { method: 'GET', pattern: new RegExp(`^${base}$`), handler: (_p, _d, query) => {
+          const r = paginate(data, query, [])
+          return wrapList(r.data, r.total)
+        } },
+        { method: 'GET', pattern: new RegExp(`^${base}\\/(\\d+)$`), handler: (params) => {
+          const item = data.find((x: any) => x.id === Number(params['1']))
+          return wrapSingle(item || data[0])
+        } },
+        { method: 'POST', pattern: new RegExp(`^${base}$`), handler: (_p, body) => {
+          const item = { id: ++nextId, status: 'success', request: body, response: sampleResponse, created_at: now() }
+          data.push(item as any)
+          return wrapSingle(item)
+        } },
+        { method: 'DELETE', pattern: new RegExp(`^${base}$`), handler: () => wrapSingle(true) }
+      )
+    })
+    return routes
+  })(),
 ]
 
 function parseQueryParams(url: string): Record<string, string> {
-  const query: Record<string, string> = {}
-  const qIndex = url.indexOf('?')
-  if (qIndex === -1) return query
-  const params = new URLSearchParams(url.slice(qIndex + 1))
-  params.forEach((value, key) => {
-    query[key] = value
-  })
-  return query
+  const q: Record<string, string> = {}
+  const idx = url.indexOf('?')
+  if (idx === -1) return q
+  new URLSearchParams(url.slice(idx + 1)).forEach((v, k) => { q[k] = v })
+  return q
 }
 
-function matchRoute(
-  method: string,
-  url: string
-): { route: MockRoute; params: Record<string, string>; query: Record<string, string> } | null {
-  // Clean URL - remove base URL, query string for matching
-  let cleanUrl = url.replace(/^https?:\/\/[^/]+/, '').replace(/\/api\/v1\/?/, '/')
-  const query = parseQueryParams(cleanUrl)
-  cleanUrl = cleanUrl.split('?')[0]
-
-  // Remove trailing slash
-  if (cleanUrl.length > 1 && cleanUrl.endsWith('/')) {
-    cleanUrl = cleanUrl.slice(0, -1)
-  }
-
-  // Ensure starts with /
-  if (!cleanUrl.startsWith('/')) {
-    cleanUrl = `/${cleanUrl}`
-  }
+function matchRoute(method: string, url: string) {
+  let clean = url.replace(/^https?:\/\/[^/]+/, '').replace(/\/api\/v1\/?/, '/')
+  const query = parseQueryParams(clean)
+  clean = clean.split('?')[0]
+  if (clean.length > 1 && clean.endsWith('/')) clean = clean.slice(0, -1)
+  if (!clean.startsWith('/')) clean = `/${clean}`
 
   for (const route of routes) {
     if (route.method !== method.toUpperCase()) continue
-
-    const match = cleanUrl.match(route.pattern)
-    if (match) {
+    const m = clean.match(route.pattern)
+    if (m) {
       const params: Record<string, string> = {}
-      match.forEach((val, idx) => {
-        if (idx > 0) params[String(idx)] = val
-      })
+      m.forEach((v, i) => { if (i > 0) params[String(i)] = v })
       return { route, params, query }
     }
   }
-
   return null
 }
 
-/**
- * Mock interceptor ni axios instance ga ulash
- */
 export function setupMockInterceptor(axiosInstance: any) {
-  // Request interceptor - so'rovni ushlab, mock javob qaytarish
-  axiosInstance.interceptors.request.use(
-    (config: any) => {
-      const method = config.method?.toUpperCase() || 'GET'
-      const url = config.url || ''
+  axiosInstance.interceptors.request.use((config: any) => {
+    const method = (config.method || 'GET').toUpperCase()
+    const url = config.url || ''
+    const matched = matchRoute(method, url)
 
-      const matched = matchRoute(method, url)
+    if (matched) {
+      config.adapter = () =>
+        new Promise((resolve) => {
+          const delay = Math.floor(Math.random() * 150) + 80
+          setTimeout(() => {
+            const responseData = matched.route.handler(
+              matched.params,
+              config.data ? (typeof config.data === 'string' ? JSON.parse(config.data) : config.data) : undefined,
+              { ...matched.query, ...config.params }
+            )
+            resolve({ data: responseData, status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' }, config })
+          }, delay)
+        })
+    } else {
+      console.warn(`[Mock] No route: ${method} ${url}`)
+      config.adapter = () =>
+        new Promise((resolve) => {
+          resolve({ data: { data: [], meta: { total: 0, per_page: 10 } }, status: 200, statusText: 'OK', headers: {}, config })
+        })
+    }
 
-      if (matched) {
-        // Axios adapter ni override qilib, haqiqiy HTTP so'rov yubormaslik
-        config.adapter = () => {
-          return new Promise((resolve) => {
-            // 100-300ms orasida sun'iy kechikish - real API kabi
-            const delay = Math.floor(Math.random() * 200) + 100
-            setTimeout(() => {
-              const responseData = matched.route.handler(
-                matched.params,
-                config.data ? (typeof config.data === 'string' ? JSON.parse(config.data) : config.data) : undefined,
-                matched.query
-              )
+    return config
+  })
 
-              resolve({
-                data: responseData,
-                status: 200,
-                statusText: 'OK',
-                headers: { 'content-type': 'application/json' },
-                config,
-              })
-            }, delay)
-          })
-        }
-      } else {
-        // Agar route topilmasa ham, xato bermasin
-        console.warn(`[Mock] No route matched: ${method} ${url}`)
-        config.adapter = () => {
-          return new Promise((resolve) => {
-            resolve({
-              data: { data: null, message: 'Mock: route not found', success: false },
-              status: 200,
-              statusText: 'OK',
-              headers: { 'content-type': 'application/json' },
-              config,
-            })
-          })
-        }
-      }
-
-      return config
-    },
-    (error: any) => Promise.reject(error)
-  )
-
-  console.log(
-    "%c[Mock API] Mock interceptor faollashtirildi - barcha API so'rovlar mock data bilan javob beradi",
-    'color: #42b883; font-weight: bold; font-size: 14px;'
-  )
+  console.log('%c[Mock API] activated', 'color: #2563eb; font-weight: 600')
 }

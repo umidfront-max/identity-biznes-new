@@ -36,7 +36,7 @@ async function save() {
       <el-form-item label="ПИНФЛ" prop="pinfl"><el-input v-model.trim="form.pinfl" maxlength="14" /></el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">Отмена</el-button>
+      <el-button @click="visible = false">{{ $t('buttons.cancel') }}</el-button>
       <el-button type="primary" :loading="saving" @click="save">Отправить</el-button>
     </template>
   </el-dialog>
