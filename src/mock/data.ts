@@ -3,7 +3,7 @@
  * Bu fayl barcha backend endpointlari uchun mock ma'lumotlarni saqlaydi
  */
 
-import { PERMISSION_ENUM } from '/@/router/pemissionsEnum'
+import { PERMISSION_ENUM } from '@/router/permissionsEnum'
 
 // ==================== PROFILE & AUTH ====================
 

@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useSettingsStore } from '@/stores/settings'
@@ -10,18 +10,64 @@ const settings = useSettingsStore()
 const { collapsed } = storeToRefs(settings)
 
 interface NavItem {
-  name: string
+  name?: string
   title: string
   icon: string
+  children?: { name: string; title: string }[]
 }
 
 const items: NavItem[] = [
   { name: 'dashboard', title: 'Главная', icon: 'home' },
-  { name: 'branches', title: 'Филиалы', icon: 'building' },
   { name: 'customers', title: 'Клиенты', icon: 'users' },
+  {
+    title: 'Рассрочки',
+    icon: 'wallet',
+    children: [
+      { name: 'installments', title: 'Список' },
+      { name: 'tariffs', title: 'Тарифы' },
+      { name: 'transaction-types', title: 'Типы оплаты' },
+      { name: 'calculator', title: 'Калькулятор' },
+    ],
+  },
+  {
+    title: 'Управление',
+    icon: 'settings',
+    children: [
+      { name: 'branches', title: 'Филиалы' },
+      { name: 'users', title: 'Пользователи' },
+      { name: 'roles', title: 'Роли' },
+      { name: 'logs', title: 'Журнал активности' },
+    ],
+  },
+  {
+    title: 'Скоринг',
+    icon: 'chart',
+    children: [
+      { name: 'credit-history', title: 'Кредитная история' },
+      { name: 'humo', title: 'Humo' },
+      { name: 'uzcard', title: 'Uzcard' },
+      { name: 'pension', title: 'Пенсия' },
+      { name: 'mib', title: 'МИБ' },
+      { name: 'tax', title: 'Налоги' },
+      { name: 'inps', title: 'ИНПС' },
+    ],
+  },
+  { name: 'profile', title: 'Профиль', icon: 'user' },
 ]
 
 const activeName = computed(() => route.name as string)
+const expandedGroups = ref<Set<string>>(new Set(['Управление']))
+
+function isGroupActive(item: NavItem): boolean {
+  if (!item.children) return false
+  return item.children.some((c) => c.name === activeName.value)
+}
+
+function toggleGroup(title: string) {
+  if (collapsed.value) return
+  if (expandedGroups.value.has(title)) expandedGroups.value.delete(title)
+  else expandedGroups.value.add(title)
+}
 
 function go(name: string) {
   router.push({ name })
@@ -29,8 +75,12 @@ function go(name: string) {
 
 const icons: Record<string, string> = {
   home: 'M3 12L12 3l9 9M5 10v10h14V10',
-  building: 'M4 21V8l8-5 8 5v13M9 21V12h6v9M9 8h.01M15 8h.01',
   users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
+  wallet: 'M21 12V7H5a2 2 0 0 1 0-4h14v4M3 5v14a2 2 0 0 0 2 2h16v-5M16 12a2 2 0 0 0 0 4h4v-4h-4z',
+  settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
+  chart: 'M3 3v18h18M7 14l4-4 4 4 6-6',
+  user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  chevron: 'M6 9l6 6 6-6',
 }
 </script>
 
@@ -42,19 +92,48 @@ const icons: Record<string, string> = {
     </div>
 
     <nav class="sidebar-nav">
-      <button
-        v-for="item in items"
-        :key="item.name"
-        class="nav-item"
-        :class="{ 'is-active': activeName === item.name }"
-        :title="item.title"
-        @click="go(item.name)"
-      >
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path :d="icons[item.icon]" />
-        </svg>
-        <span v-if="!collapsed" class="nav-label">{{ item.title }}</span>
-      </button>
+      <template v-for="item in items" :key="item.title">
+        <button
+          v-if="item.name"
+          class="nav-item"
+          :class="{ 'is-active': activeName === item.name }"
+          :title="item.title"
+          @click="go(item.name)"
+        >
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path :d="icons[item.icon]" />
+          </svg>
+          <span v-if="!collapsed" class="nav-label">{{ item.title }}</span>
+        </button>
+
+        <div v-else class="nav-group" :class="{ open: expandedGroups.has(item.title) || isGroupActive(item) }">
+          <button
+            class="nav-item"
+            :class="{ 'is-group-active': isGroupActive(item) }"
+            :title="item.title"
+            @click="toggleGroup(item.title)"
+          >
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path :d="icons[item.icon]" />
+            </svg>
+            <span v-if="!collapsed" class="nav-label">{{ item.title }}</span>
+            <svg v-if="!collapsed" class="nav-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path :d="icons.chevron" />
+            </svg>
+          </button>
+          <div v-if="!collapsed" class="nav-children">
+            <button
+              v-for="child in item.children"
+              :key="child.name"
+              class="nav-child"
+              :class="{ 'is-active': activeName === child.name }"
+              @click="go(child.name)"
+            >
+              {{ child.title }}
+            </button>
+          </div>
+        </div>
+      </template>
     </nav>
 
     <button class="sidebar-collapse" @click="settings.toggleSidebar()" :title="collapsed ? 'Expand' : 'Collapse'">
@@ -67,144 +146,30 @@ const icons: Record<string, string> = {
 </template>
 
 <style lang="scss" scoped>
-.sidebar {
-  width: 240px;
-  display: flex;
-  flex-direction: column;
-  background: var(--color-surface);
-  border-right: 1px solid var(--color-border);
-  transition: width 0.18s ease;
-
-  &.collapsed {
-    width: 72px;
-  }
-}
-
-.sidebar-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 64px;
-  padding: 0 18px;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.brand-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 36px;
-  height: 36px;
-  font-size: 14px;
-  font-weight: 700;
-  color: #fff;
-  letter-spacing: -0.5px;
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
-}
-
-.brand-name {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--color-text);
-  letter-spacing: -0.2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sidebar-nav {
-  flex: 1;
-  padding: 12px 12px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.sidebar.collapsed .sidebar-nav {
-  padding: 12px 10px;
-  align-items: center;
-}
-
-.nav-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 0 12px;
-  height: 40px;
-  background: transparent;
-  border: none;
-  border-radius: var(--radius);
-  color: var(--color-text-muted);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  text-align: left;
-  transition: var(--transition);
-}
-
-.sidebar.collapsed .nav-item {
-  justify-content: center;
-  padding: 0;
-  width: 44px;
-  height: 44px;
-}
-
-.nav-item:hover {
-  color: var(--color-primary);
-  background: var(--color-primary-soft);
-}
-
-.nav-item.is-active {
-  color: #fff;
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
-}
-
-.nav-icon {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-}
-
-.nav-label {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sidebar-collapse {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 12px;
-  width: calc(100% - 24px);
-  height: 36px;
-  background: var(--color-surface-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  color: var(--color-text-muted);
-  cursor: pointer;
-  transition: var(--transition);
-}
-
-.sidebar.collapsed .sidebar-collapse {
-  width: 44px;
-  margin: 12px auto;
-}
-
-.sidebar-collapse:hover {
-  color: var(--color-primary);
-  background: var(--color-primary-soft);
-  border-color: transparent;
-}
-
-.sidebar-collapse svg {
-  width: 18px;
-  height: 18px;
-}
+.sidebar { width: 240px; display: flex; flex-direction: column; background: var(--color-surface); border-right: 1px solid var(--color-border); transition: width 0.18s ease; }
+.sidebar.collapsed { width: 72px; }
+.sidebar-brand { display: flex; align-items: center; gap: 10px; height: 64px; padding: 0 18px; border-bottom: 1px solid var(--color-border); }
+.brand-mark { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 36px; height: 36px; font-size: 14px; font-weight: 700; color: #fff; letter-spacing: -0.5px; background: linear-gradient(135deg, #2563eb, #1d4ed8); border-radius: var(--radius-lg); box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25); }
+.brand-name { font-size: 15px; font-weight: 600; color: var(--color-text); letter-spacing: -0.2px; white-space: nowrap; }
+.sidebar-nav { flex: 1; padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.sidebar.collapsed .sidebar-nav { padding: 12px 10px; align-items: center; }
+.nav-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 0 12px; height: 40px; background: transparent; border: none; border-radius: var(--radius); color: var(--color-text-muted); font-size: 13px; font-weight: 500; cursor: pointer; text-align: left; transition: var(--transition); }
+.sidebar.collapsed .nav-item { justify-content: center; padding: 0; width: 44px; height: 44px; }
+.nav-item:hover { color: var(--color-primary); background: var(--color-primary-soft); }
+.nav-item.is-active { color: #fff; background: linear-gradient(135deg, #2563eb, #1d4ed8); box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3); }
+.nav-item.is-group-active { color: var(--color-primary); background: var(--color-primary-soft); }
+.nav-icon { width: 18px; height: 18px; flex-shrink: 0; }
+.nav-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-chev { width: 14px; height: 14px; transition: transform 0.18s ease; }
+.nav-group.open .nav-chev { transform: rotate(180deg); }
+.nav-children { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.18s ease; overflow: hidden; }
+.nav-group.open .nav-children { grid-template-rows: 1fr; }
+.nav-children > .nav-child:first-child { margin-top: 2px; }
+.nav-child { display: block; width: 100%; padding: 8px 12px 8px 42px; font-size: 13px; font-weight: 500; color: var(--color-text-muted); background: transparent; border: none; border-radius: var(--radius); cursor: pointer; text-align: left; transition: var(--transition); }
+.nav-child:hover { color: var(--color-primary); background: var(--color-primary-soft); }
+.nav-child.is-active { color: var(--color-primary); font-weight: 600; background: var(--color-primary-soft); }
+.sidebar-collapse { display: flex; align-items: center; justify-content: center; margin: 12px; width: calc(100% - 24px); height: 36px; background: var(--color-surface-2); border: 1px solid var(--color-border); border-radius: var(--radius); color: var(--color-text-muted); cursor: pointer; transition: var(--transition); }
+.sidebar.collapsed .sidebar-collapse { width: 44px; margin: 12px auto; }
+.sidebar-collapse:hover { color: var(--color-primary); background: var(--color-primary-soft); border-color: transparent; }
+.sidebar-collapse svg { width: 18px; height: 18px; }
 </style>
