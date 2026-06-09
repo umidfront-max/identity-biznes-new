@@ -122,15 +122,17 @@ const icons: Record<string, string> = {
             </svg>
           </button>
           <div v-if="!collapsed" class="nav-children">
-            <button
-              v-for="child in item.children"
-              :key="child.name"
-              class="nav-child"
-              :class="{ 'is-active': activeName === child.name }"
-              @click="go(child.name)"
-            >
-              {{ child.title }}
-            </button>
+            <div>
+              <button
+                v-for="child in item.children"
+                :key="child.name"
+                class="nav-child"
+                :class="{ 'is-active': activeName === child.name }"
+                @click="go(child.name)"
+              >
+                {{ child.title }}
+              </button>
+            </div>
           </div>
         </div>
       </template>
@@ -162,12 +164,15 @@ const icons: Record<string, string> = {
 .nav-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nav-chev { width: 14px; height: 14px; transition: transform 0.18s ease; }
 .nav-group.open .nav-chev { transform: rotate(180deg); }
-.nav-children { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.18s ease; overflow: hidden; }
+.nav-children { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.2s ease; overflow: hidden; }
 .nav-group.open .nav-children { grid-template-rows: 1fr; }
-.nav-children > .nav-child:first-child { margin-top: 2px; }
-.nav-child { display: block; width: 100%; padding: 8px 12px 8px 42px; font-size: 13px; font-weight: 500; color: var(--color-text-muted); background: transparent; border: none; border-radius: var(--radius); cursor: pointer; text-align: left; transition: var(--transition); }
+.nav-children > div { min-height: 0; margin: 4px 0 6px 22px; padding-left: 12px; border-left: 1px solid var(--color-border); display: flex; flex-direction: column; gap: 1px; }
+.nav-child { position: relative; display: block; width: 100%; padding: 7px 12px; font-size: 12.5px; font-weight: 500; color: var(--color-text-muted); background: transparent; border: none; border-radius: var(--radius); cursor: pointer; text-align: left; transition: var(--transition); }
+.nav-child::before { content: ''; position: absolute; top: 50%; left: -13px; width: 8px; height: 1px; background: var(--color-border); transform: translateY(-50%); opacity: 0; transition: var(--transition); }
 .nav-child:hover { color: var(--color-primary); background: var(--color-primary-soft); }
+.nav-child:hover::before { opacity: 1; background: var(--color-primary); }
 .nav-child.is-active { color: var(--color-primary); font-weight: 600; background: var(--color-primary-soft); }
+.nav-child.is-active::before { opacity: 1; background: var(--color-primary); width: 10px; height: 2px; }
 .sidebar-collapse { display: flex; align-items: center; justify-content: center; margin: 12px; width: calc(100% - 24px); height: 36px; background: var(--color-surface-2); border: 1px solid var(--color-border); border-radius: var(--radius); color: var(--color-text-muted); cursor: pointer; transition: var(--transition); }
 .sidebar.collapsed .sidebar-collapse { width: 44px; margin: 12px auto; }
 .sidebar-collapse:hover { color: var(--color-primary); background: var(--color-primary-soft); border-color: transparent; }

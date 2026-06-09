@@ -40,6 +40,55 @@ function wrapSingle<T>(data: T, message = 'Success') {
   return { data, message, success: true }
 }
 
+// ===== Field normalization (mock data uses legacy field names) =====
+function normalizeTariff(t: any): any {
+  if (!t) return t
+  return {
+    ...t,
+    interest_rate: t.interest_rate ?? t.percent ?? 0,
+    min_term: t.min_term ?? t.min_period ?? 1,
+    max_term: t.max_term ?? t.max_period ?? 12,
+    initial_payment_percent: t.initial_payment_percent ?? t.min_initial_fee ?? 0,
+  }
+}
+
+function normalizeCustomer(c: any): any {
+  if (!c) return c
+  const mainPhone = c.phone || (Array.isArray(c.phones) && c.phones[0]?.phone) || ''
+  return {
+    ...c,
+    passport_serial: c.passport_serial ?? c.passport_series ?? '',
+    passport_pinfl: c.passport_pinfl ?? c.pinfl ?? '',
+    phone: mainPhone,
+    address: c.address ?? (Array.isArray(c.addresses) && c.addresses[0]?.address) ?? '',
+  }
+}
+
+function normalizeInstallment(i: any): any {
+  if (!i) return i
+  const tariff = normalizeTariff(i.tariff || {})
+  return {
+    ...i,
+    customer_name: i.customer_name ?? (i.customer ? `${i.customer.last_name} ${i.customer.first_name}` : ''),
+    tariff_name: i.tariff_name ?? i.tariff?.name ?? '',
+    initial_payment: i.initial_payment ?? i.initial_fee ?? 0,
+    term: i.term ?? tariff.max_term ?? 6,
+    status: i.status || 'pending',
+    monthly_payment: i.monthly_payment ?? Math.round((i.amount + (tariff.interest_rate * 0.01 * i.amount / 12) * (tariff.max_term || 6)) / (tariff.max_term || 6)),
+    total_amount: i.total_amount ?? Math.round(i.amount * (1 + (tariff.interest_rate || 0) / 100)),
+  }
+}
+
+function normalizeUser(u: any): any {
+  if (!u) return u
+  return {
+    ...u,
+    phone: u.phone ?? '',
+    email: u.email ?? '',
+    status: u.status ?? 1,
+  }
+}
+
 // Pagination + search helper
 function paginate<T extends Record<string, any>>(items: T[], query: any, searchFields: string[] = []): { data: T[]; total: number } {
   let filtered = [...items]
@@ -159,12 +208,13 @@ const routes: MockRoute[] = [
 
   // ========== USERS ==========
   { method: 'GET', pattern: /^\/management\/users$/, handler: (_p, _d, query) => {
-    const r = paginate(mockUsers as any[], query, ['username', 'first_name', 'last_name', 'phone', 'email'])
+    const items = (mockUsers as any[]).map(normalizeUser)
+    const r = paginate(items, query, ['username', 'first_name', 'last_name', 'phone', 'email'])
     return wrapList(r.data, r.total)
   } },
   { method: 'GET', pattern: /^\/management\/users\/(\d+)$/, handler: (params) => {
     const item = (mockUsers as any[]).find((u: any) => u.id === Number(params['1']))
-    return wrapSingle(item || mockUsers[0])
+    return wrapSingle(normalizeUser(item || mockUsers[0]))
   } },
   { method: 'POST', pattern: /^\/management\/users$/, handler: (_p, data) => {
     const item = { id: ++nextId, ...data, created_at: now() }
@@ -215,12 +265,13 @@ const routes: MockRoute[] = [
 
   // ========== CUSTOMERS ==========
   { method: 'GET', pattern: /^\/customers$/, handler: (_p, _d, query) => {
-    const r = paginate(mockCustomers as any[], query, ['first_name', 'last_name', 'phone', 'passport_pinfl', 'passport_number'])
+    const items = (mockCustomers as any[]).map(normalizeCustomer)
+    const r = paginate(items, query, ['first_name', 'last_name', 'phone', 'passport_pinfl', 'passport_number'])
     return wrapList(r.data, r.total)
   } },
   { method: 'GET', pattern: /^\/customers\/(\d+)$/, handler: (params) => {
     const item = (mockCustomers as any[]).find((c: any) => c.id === Number(params['1']))
-    return wrapSingle(item || mockCustomers[0])
+    return wrapSingle(normalizeCustomer(item || mockCustomers[0]))
   } },
   { method: 'POST', pattern: /^\/customers$/, handler: (_p, data) => {
     const item = { id: ++nextId, ...data, created_at: now() }
@@ -312,11 +363,11 @@ const routes: MockRoute[] = [
   // ========== TARIFFS ==========
   { method: 'GET', pattern: /^\/installments\/tariffs$/, handler: (_p, _d, query) => {
     const r = paginate(mockTariffs as any[], query, ['name', 'description'])
-    return wrapList(r.data, r.total)
+    return wrapList(r.data.map(normalizeTariff), r.total)
   } },
   { method: 'GET', pattern: /^\/installments\/tariffs\/(\d+)$/, handler: (params) => {
     const item = (mockTariffs as any[]).find((t: any) => t.id === Number(params['1']))
-    return wrapSingle(item || mockTariffs[0])
+    return wrapSingle(normalizeTariff(item || mockTariffs[0]))
   } },
   { method: 'POST', pattern: /^\/installments\/tariffs$/, handler: (_p, data) => {
     const item = { id: ++nextId, ...data, created_at: now() }
@@ -360,22 +411,13 @@ const routes: MockRoute[] = [
 
   // ========== INSTALLMENTS ==========
   { method: 'GET', pattern: /^\/installments$/, handler: (_p, _d, query) => {
-    const items = (mockInstallments as any[]).map((it: any) => ({
-      ...it,
-      customer_name: it.customer ? `${it.customer.last_name} ${it.customer.first_name}` : '',
-      tariff_name: it.tariff?.name || '',
-    }))
+    const items = (mockInstallments as any[]).map(normalizeInstallment)
     const r = paginate(items, query, ['customer_name', 'tariff_name'])
     return wrapList(r.data, r.total)
   } },
   { method: 'GET', pattern: /^\/installments\/(\d+)$/, handler: (params) => {
     const item = (mockInstallments as any[]).find((it: any) => it.id === Number(params['1']))
-    if (!item) return wrapSingle(mockInstallments[0])
-    return wrapSingle({
-      ...item,
-      customer_name: item.customer ? `${item.customer.last_name} ${item.customer.first_name}` : '',
-      tariff_name: item.tariff?.name || '',
-    })
+    return wrapSingle(normalizeInstallment(item || mockInstallments[0]))
   } },
   { method: 'POST', pattern: /^\/installments$/, handler: (_p, data) => {
     const tariff = (mockTariffs as any[]).find((t: any) => t.id === data?.tariff_id) || mockTariffs[0]
